@@ -169,13 +169,15 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
             app_datasource_url=self.ingress.url or self._service_url,
         )
 
-        external_url = urlparse(self.external_url)
+        # Publish the app-level URL rather than this unit's FQDN, so that senders see a
+        # single endpoint and kube-proxy load balances the pushes across all units.
+        app_url = urlparse(self._app_url)
         self.loki_provider = LokiPushApiProvider(
             self,
-            address=external_url.hostname or self.hostname,
-            port=external_url.port or NGINX_PORT,
-            scheme=external_url.scheme,
-            path=f"{external_url.path}/loki/api/v1/push",
+            address=app_url.hostname or self.hostname,
+            port=app_url.port or NGINX_PORT,
+            scheme=app_url.scheme,
+            path=f"{app_url.path}/loki/api/v1/push",
         )
         self.framework.observe(self.on.logging_relation_changed, self._on_logging_relation_changed)
         self.framework.observe(self.on.collect_unit_status, self._on_collect_unit_status)
@@ -184,7 +186,7 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
         self.framework.observe(
             self.on.certificates_relation_broken, self._on_certificates_changed
         )
-        self.loki_provider.update_endpoint(url=self.external_url)
+        self.loki_provider.update_endpoint(url=self._app_url)
 
         # Register (rather than directly call) our own reconcile. Observers run in
         # registration order, and Coordinator's reconcile was registered first (it publishes
@@ -249,6 +251,22 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
         return self.internal_url
 
     @property
+    def _app_url(self) -> str:
+        """Return the URL senders should be pointed at.
+
+        This is the ingress URL if one is available, and the ClusterIP Service URL
+        otherwise. Unlike `external_url`, it never falls back to this unit's FQDN: a
+        scaled coordinator must advertise a single endpoint so that senders deduplicate
+        it and kube-proxy load balances the traffic across all units.
+        """
+        try:
+            if ingress_url := self.ingress.url:
+                return ingress_url
+        except ModelError as e:
+            logger.error("Failed obtaining external url: %s.", e)
+        return self._service_url
+
+    @property
     def _service_url(self) -> str:
         """Return the K8s service URL (without unit prefix) for app-level datasources."""
         scheme = "http"
@@ -289,10 +307,23 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
         """Return the mesh policies specific to Loki."""
         return [
             # Allow access to the Loki logging API port for charms related over the logging relation.
-            # This is a unit policy as loki's unit address is published for receving logs. Incase of ingress url, this is handled by the service_mesh ingress.
+            # Kept for unit-addressed access; note that senders push to the coordinator via the
+            # ClusterIP Service (see _service_url), which requires the L7 AppPolicy below.
             UnitPolicy(
                 relation="logging",
                 ports=[NGINX_PORT],
+            ),
+            # Senders push to Loki via the ClusterIP Service (see _service_url), so an
+            # L7 AppPolicy (targetRefs: Service) is required in addition to the UnitPolicy above.
+            AppPolicy(
+                relation="logging",
+                endpoints=[
+                    Endpoint(
+                        ports=[NGINX_PORT],
+                        methods=[Method.post],
+                        paths=["*"],  # allow all paths for now; tighten later
+                    )
+                ],
             ),
             # Allow access to the Loki logging API port for charms related over the grafana_source relation.
             # This is a unit policy as loki's unit address is published. Incase of ingress url, this is handled by the service_mesh ingress.
@@ -561,7 +592,7 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
         is always published in the relation data, even when the logging relation is
         established before ingress is available or when Loki scales down and back up.
         """
-        self.loki_provider.update_endpoint(url=self.external_url, relation=event.relation)
+        self.loki_provider.update_endpoint(url=self._app_url, relation=event.relation)
 
     def _on_collect_unit_status(self, event: ops.CollectStatusEvent):
         """Include alert-rule validation status in the unit status."""
@@ -601,7 +632,7 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
         self.grafana_source.update_app_source(
             app_datasource_url=self.ingress.url or self._service_url
         )
-        self.loki_provider.update_endpoint(url=self.external_url)
+        self.loki_provider.update_endpoint(url=self._app_url)
         # Open necessary service ports. Needed for telemetry proxying.
         self.unit.set_ports(NGINX_PORT)
 
