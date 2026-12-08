@@ -1,12 +1,10 @@
 output "app_names" {
   value = merge(
     {
-      loki_s3_integrator = juju_application.s3_integrator.name,
-      loki_coordinator   = module.loki_coordinator.app_name,
-      loki_backend       = module.loki_backend.app_name,
-      loki_read          = module.loki_read.app_name,
-      loki_write         = module.loki_write.app_name,
-    }
+      loki_coordinator = module.loki_coordinator.app_name,
+    },
+    local.deploy_s3 ? { loki_s3_integrator = juju_application.s3_integrator[0].name } : {},
+    { for k, v in module.loki_worker : "loki_${k}" => v.app_name }
   )
   description = "All application names which make up this product module"
 }
