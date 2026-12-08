@@ -110,7 +110,7 @@ module "loki" {
 }
 ```
 
-See [Loki worker roles](https://discourse.charmhub.io/t/loki-worker-roles/15484) for the recommended scale for each role.
+See the [Loki worker charm configuration](https://github.com/canonical/loki-operators/blob/main/worker/charmcraft.yaml) for the components each role runs.
 
 ### Monolithic deployment
 
