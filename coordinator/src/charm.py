@@ -307,8 +307,7 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
         """Return the mesh policies specific to Loki."""
         return [
             # Allow access to the Loki logging API port for charms related over the logging relation.
-            # Kept for unit-addressed access; note that senders push to the coordinator via the
-            # ClusterIP Service (see _service_url), which requires the L7 AppPolicy below.
+            # This is a unit policy as loki's unit address is published for receiving logs.
             UnitPolicy(
                 relation="logging",
                 ports=[NGINX_PORT],
