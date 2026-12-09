@@ -312,8 +312,7 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
                 relation="logging",
                 ports=[NGINX_PORT],
             ),
-            # Senders push to Loki via the ClusterIP Service (see _service_url), so an
-            # L7 AppPolicy (targetRefs: Service) is required in addition to the UnitPolicy above.
+            # Senders push to loki via the ClusterIP Service (see _service_url).
             AppPolicy(
                 relation="logging",
                 endpoints=[
