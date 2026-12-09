@@ -198,7 +198,7 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
     def _on_ingress_ready(self, event: IngressPerAppReadyEvent):
         """Log the obtained ingress address.
 
-        This event refreshes the PrometheusRemoteWriteProvider address.
+        This event refreshes the LokiPushApiProvider address.
         """
         logger.info("Ingress for app ready on '%s'", event.url)
         if self.coordinator.can_handle_events:
