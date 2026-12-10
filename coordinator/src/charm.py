@@ -21,6 +21,8 @@ import ops
 import yaml
 from charmlibs.interfaces.service_mesh import (
     AppPolicy,
+    Endpoint,
+    Method,
     UnitPolicy,
 )
 from charmlibs.nginx_k8s import NginxConfig
@@ -144,7 +146,8 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
         self.loki_provider = LokiPushApiProvider(
             self,
             address=app_url.hostname or self.hostname,
-            port=app_url.port or NGINX_PORT,
+            port=app_url.port
+            or (NGINX_TLS_PORT if self.coordinator.tls_available else NGINX_PORT),
             scheme=app_url.scheme,
             path=f"{app_url.path}/loki/api/v1/push",
         )
@@ -152,9 +155,6 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
         self.framework.observe(self.on.collect_unit_status, self._on_collect_unit_status)
         self.framework.observe(self.ingress.on.ready, self._on_ingress_ready)
         self.framework.observe(self.ingress.on.revoked, self._on_ingress_revoked)
-        self.framework.observe(
-            self.on.certificates_relation_broken, self._on_certificates_changed
-        )
         self.loki_provider.update_endpoint(url=self._app_url)
 
         # Register (rather than directly call) our own reconcile. Observers run in
@@ -286,7 +286,7 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
                 relation="logging",
                 endpoints=[
                     Endpoint(
-                        ports=[NGINX_PORT],
+                        ports=[NGINX_PORT, NGINX_TLS_PORT],
                         methods=[Method.post],
                         paths=["*"],  # allow all paths for now; tighten later
                     )
@@ -504,18 +504,9 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
             app_datasource_url=self.ingress.url or self._service_url
         )
         self.loki_provider.update_endpoint(url=self._app_url)
-        # Open necessary service ports. Needed for telemetry proxying.
-        self.unit.set_ports(NGINX_PORT)
-
-        # Reconcile the worker -> Alertmanager auth policies (sa/loki-backend -> :9093).
-        self._reconcile_alerting_mesh_policies()
-
-        # Re-publish ingress requirements so scheme/port reflect current TLS state.
-        # The scheme lambda is evaluated at publish time, so after the Coordinator's reconcile
-        # has synced certificates, this will correctly publish http or https.
-        if port := urlparse(self.internal_url).port:
-            self.ingress.provide_ingress_requirements(port=port)
-
+        # Open necessary service ports
+        nginx_port = NGINX_TLS_PORT if self.coordinator.tls_available else NGINX_PORT
+        self.unit.set_ports(nginx_port)
 
     def _build_grafana_source_extra_fields(self) -> Dict[str, Any]:
         """Extra fields needed for the grafana-source relation, like data correlation config."""

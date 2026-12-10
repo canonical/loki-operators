@@ -8,6 +8,7 @@ from helpers import get_worker_config
 from ops.model import BlockedStatus
 from scenario import Container, Exec, Model, Relation, State
 
+from charm import NGINX_PORT
 from loki_config import (
     LOKI_ROLES_CONFIG,
     MINIMAL_DEPLOYMENT,
