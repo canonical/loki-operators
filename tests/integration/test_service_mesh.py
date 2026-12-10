@@ -114,13 +114,15 @@ def test_enable_service_mesh(juju: Juju):
     )
 
 
-@retry(wait=wait_fixed(10), stop=stop_after_attempt(6))
+# Enabling the mesh recreates the Loki pods and reprograms the gateway, so until the
+# HTTPRoute, the waypoint and the pod endpoints converge the gateway answers 503.
+@retry(wait=wait_fixed(10), stop=stop_after_attempt(12))
 def test_ingress(juju: Juju):
     """Check the ingress integration, by checking if Loki is reachable through the ingress endpoint."""
     ingress_address = get_istio_ingress_ip(juju, "istio-ingress")
     proxied_endpoint = f"http://{ingress_address}/{juju.model}-loki"
-    response = requests.get(f"{proxied_endpoint}/status")
-    assert response.status_code == 200
+    response = requests.get(f"{proxied_endpoint}/status", timeout=10)
+    assert response.status_code == 200, f"{response.status_code}: {response.text}"
 
 
 @retry(wait=wait_fixed(10), stop=stop_after_attempt(6))

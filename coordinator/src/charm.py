@@ -138,21 +138,24 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
             app_datasource_url=self.ingress.url or self._service_url,
         )
 
-        external_url = urlparse(self.external_url)
+        # Publish the app-level URL rather than this unit's FQDN, so that senders see a
+        # single endpoint and kube-proxy load balances the pushes across all units.
+        app_url = urlparse(self._app_url)
         self.loki_provider = LokiPushApiProvider(
             self,
-            address=external_url.hostname or self.hostname,
-            port=external_url.port or NGINX_TLS_PORT
-            if self.coordinator.tls_available
-            else NGINX_PORT,
-            scheme=external_url.scheme,
-            path=f"{external_url.path}/loki/api/v1/push",
+            address=app_url.hostname or self.hostname,
+            port=app_url.port or NGINX_PORT,
+            scheme=app_url.scheme,
+            path=f"{app_url.path}/loki/api/v1/push",
         )
         self.framework.observe(self.on.logging_relation_changed, self._on_logging_relation_changed)
         self.framework.observe(self.on.collect_unit_status, self._on_collect_unit_status)
         self.framework.observe(self.ingress.on.ready, self._on_ingress_ready)
         self.framework.observe(self.ingress.on.revoked, self._on_ingress_revoked)
-        self.loki_provider.update_endpoint(url=self.external_url)
+        self.framework.observe(
+            self.on.certificates_relation_broken, self._on_certificates_changed
+        )
+        self.loki_provider.update_endpoint(url=self._app_url)
 
         # Register (rather than directly call) our own reconcile. Observers run in
         # registration order, and Coordinator's reconcile was registered first (it publishes
@@ -164,7 +167,7 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
     def _on_ingress_ready(self, event: IngressPerAppReadyEvent):
         """Log the obtained ingress address.
 
-        This event refreshes the PrometheusRemoteWriteProvider address.
+        This event refreshes the LokiPushApiProvider address.
         """
         logger.info("Ingress for app ready on '%s'", event.url)
         if self.coordinator.can_handle_events:
@@ -214,6 +217,22 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
         return self.internal_url
 
     @property
+    def _app_url(self) -> str:
+        """Return the URL senders should be pointed at.
+
+        This is the ingress URL if one is available, and the ClusterIP Service URL
+        otherwise. Unlike `external_url`, it never falls back to this unit's FQDN: a
+        scaled coordinator must advertise a single endpoint so that senders deduplicate
+        it and kube-proxy load balances the traffic across all units.
+        """
+        try:
+            if ingress_url := self.ingress.url:
+                return ingress_url
+        except ModelError as e:
+            logger.error("Failed obtaining external url: %s.", e)
+        return self._service_url
+
+    @property
     def _service_url(self) -> str:
         """Return the K8s service URL (without unit prefix) for app-level datasources."""
         scheme, port = (
@@ -255,13 +274,25 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
     def _charm_mesh_policies(self) -> List[Union[AppPolicy, UnitPolicy]]:
         """Return the mesh policies specific to Loki."""
         return [
-            # Allow access to loki logging API ports for charms related over the logging relation.
-            # This is a unit policy as loki's unit address is published for receving logs. Incase of ingress url, this is handled by the service_mesh ingress.
+            # Allow access to the Loki logging API port for charms related over the logging relation.
+            # This is a unit policy as loki's unit address is published for receiving logs.
             UnitPolicy(
                 relation="logging",
                 ports=[NGINX_PORT, NGINX_TLS_PORT],
             ),
-            # Allow access to loki logging API ports for charms related over the grafana_source relation.
+
+            # Senders push to loki via the ClusterIP Service (see _service_url).
+            AppPolicy(
+                relation="logging",
+                endpoints=[
+                    Endpoint(
+                        ports=[NGINX_PORT],
+                        methods=[Method.post],
+                        paths=["*"],  # allow all paths for now; tighten later
+                    )
+                ],
+            ),
+            # Allow access to the Loki logging API port for charms related over the grafana_source relation.
             # This is a unit policy as loki's unit address is published. Incase of ingress url, this is handled by the service_mesh ingress.
             UnitPolicy(
                 relation="grafana-source",
@@ -442,7 +473,7 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
         is always published in the relation data, even when the logging relation is
         established before ingress is available or when Loki scales down and back up.
         """
-        self.loki_provider.update_endpoint(url=self.external_url, relation=event.relation)
+        self.loki_provider.update_endpoint(url=self._app_url, relation=event.relation)
 
     def _on_collect_unit_status(self, event: ops.CollectStatusEvent):
         """Include alert-rule validation status in the unit status."""
@@ -472,10 +503,19 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
         self.grafana_source.update_app_source(
             app_datasource_url=self.ingress.url or self._service_url
         )
-        self.loki_provider.update_endpoint(url=self.external_url)
-        # Open necessary service ports
-        nginx_port = NGINX_TLS_PORT if self.coordinator.tls_available else NGINX_PORT
-        self.unit.set_ports(nginx_port)
+        self.loki_provider.update_endpoint(url=self._app_url)
+        # Open necessary service ports. Needed for telemetry proxying.
+        self.unit.set_ports(NGINX_PORT)
+
+        # Reconcile the worker -> Alertmanager auth policies (sa/loki-backend -> :9093).
+        self._reconcile_alerting_mesh_policies()
+
+        # Re-publish ingress requirements so scheme/port reflect current TLS state.
+        # The scheme lambda is evaluated at publish time, so after the Coordinator's reconcile
+        # has synced certificates, this will correctly publish http or https.
+        if port := urlparse(self.internal_url).port:
+            self.ingress.provide_ingress_requirements(port=port)
+
 
     def _build_grafana_source_extra_fields(self) -> Dict[str, Any]:
         """Extra fields needed for the grafana-source relation, like data correlation config."""
