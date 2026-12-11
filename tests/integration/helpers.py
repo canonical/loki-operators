@@ -280,4 +280,6 @@ def service_mesh(
     else:
         for app in apps_to_be_related_with_beacon:
             juju.remove_relation(f"{beacon_app_name}:service-mesh", f"{app}:service-mesh")
-    juju.wait(jubilant.all_active, timeout=1000)
+    # Joining the mesh relabels the StatefulSets and Services, which recreates the pods.
+    # Require a stable window so we don't start querying while the pods are being replaced.
+    juju.wait(jubilant.all_active, timeout=1000, successes=10, delay=3)
