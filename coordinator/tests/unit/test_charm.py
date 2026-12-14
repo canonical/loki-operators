@@ -1,5 +1,4 @@
 import json
-import socket
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest as pytest
@@ -7,13 +6,18 @@ from charms.traefik_k8s.v2.ingress import IngressPerAppRequirer
 from coordinated_workers.coordinator import Coordinator
 from helpers import get_worker_config
 from ops.model import BlockedStatus
-from scenario import Container, Exec, Relation, State
+from scenario import Container, Exec, Model, Relation, State
 
 from charm import NGINX_PORT
 from loki_config import (
     LOKI_ROLES_CONFIG,
     MINIMAL_DEPLOYMENT,
 )
+
+# App name as derived by the `context` fixture from charmcraft.yaml, plus a pinned model
+# name, so that expected Service URLs can be written out in full.
+APP_NAME = "loki-coordinator-k8s"
+MODEL_NAME = "test"
 
 
 @patch("coordinated_workers.coordinator.Coordinator.__init__", return_value=None)
@@ -99,31 +103,43 @@ def test_retention(context, s3, all_worker, nginx_container, nginx_prometheus_ex
         assert config == expected_config
 
 
-def test_logging_endpoint_uses_internal_url_without_ingress(
+@patch("charm.LokiCoordinatorK8SOperatorCharm._set_alerts", MagicMock())
+def test_logging_endpoint_uses_service_url_without_ingress(
     context,
     s3,
     all_worker,
     nginx_container,
     nginx_prometheus_exporter_container,
 ):
-    """Test that the logging endpoint uses the internal URL when ingress is not available."""
-    # GIVEN a logging consumer is related to Loki without any ingress
+    """Test that the logging endpoint uses the ClusterIP Service URL when ingress is absent.
+
+    `getfqdn()` is patched because a non-pod hostname makes `app_hostname()` fall through
+    and return it unchanged, hiding any difference between the Service and unit URLs.
+    """
+    # GIVEN a logging consumer related to Loki without ingress, on a unit that resolves
+    # to a pod FQDN as it would in a real deployment
+    pod_fqdn = f"{APP_NAME}-0.{APP_NAME}-endpoints.{MODEL_NAME}.svc.cluster.local"
     logging_rel = Relation("logging")
 
     state_in = State(
         relations=[s3, all_worker, logging_rel],
         containers=[nginx_container, nginx_prometheus_exporter_container],
         leader=True,
+        model=Model(name=MODEL_NAME),
     )
 
     # WHEN the logging relation changes
-    state_out = context.run(context.on.relation_changed(logging_rel), state_in)
+    with patch("socket.getfqdn", MagicMock(return_value=pod_fqdn)):
+        state_out = context.run(context.on.relation_changed(logging_rel), state_in)
 
-    # THEN the endpoint published in the logging relation data uses the internal URL
+    # THEN the published endpoint points at the ClusterIP Service, not at this unit
     logging_out = state_out.get_relation(logging_rel.id)
     endpoint = json.loads(logging_out.local_unit_data["endpoint"])
-    expected_url = f"http://{socket.getfqdn()}:{NGINX_PORT}/loki/api/v1/push"
+    expected_url = (
+        f"http://{APP_NAME}.{MODEL_NAME}.svc.cluster.local:{NGINX_PORT}/loki/api/v1/push"
+    )
     assert endpoint["url"] == expected_url
+    assert pod_fqdn not in endpoint["url"]
 
 
 def test_logging_endpoint_uses_external_url_with_ingress(
