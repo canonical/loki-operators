@@ -3,7 +3,7 @@ groups:
     rules:
       - alert: HighLogVolume
         expr: |
-          count_over_time(({%%juju_topology%%})[30s]) > 100
+          count_over_time(({%%juju_topology%%})[30s]) > 150
         labels:
             severity: high
         annotations:
