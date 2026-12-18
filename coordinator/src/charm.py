@@ -682,7 +682,7 @@ class LokiCoordinatorK8SOperatorCharm(ops.CharmBase):
             return {
                 "derivedFields": [{
                         "datasourceUid": datasource.uid,
-                        "matcherRegex": "(?:traceID|trace_id|tid)=(\\w+)",
+                        "matcherRegex": r'\b(?:traceID|traceId|trace_id|tid)(?:=|"\s*:\s*")(\w+)',
                         "name": "traceID",
                         # url will be interpreted as query for the datasource
                         "url": "$${__value.raw}",

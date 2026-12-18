@@ -1,6 +1,7 @@
 # Copyright 2025 Canonical Ltd.
 # See LICENSE file for licensing details.
 import json
+import re
 
 from ops.testing import Relation, State
 
@@ -101,3 +102,9 @@ def test_logs_to_traces_config_tempo_datasource(
         # AND it contains the remote tempo datasource uid
         assert config["derivedFields"]
         assert config["derivedFields"][0]["datasourceUid"] == "tempo_1"
+        # AND the derived field extracts the trace ID from logfmt and JSON logs
+        matcher = re.compile(config["derivedFields"][0]["matcherRegex"])
+        trace_id = "4bf92f3577b34da6a3ce929d0e0e4736"
+        assert matcher.findall(f"level=INFO trace_id={trace_id}") == [trace_id]
+        assert matcher.findall(f'{{"trace_id":"{trace_id}"}}') == [trace_id]
+        assert matcher.findall(json.dumps({"traceId": trace_id})) == [trace_id]
