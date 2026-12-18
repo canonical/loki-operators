@@ -42,10 +42,11 @@ No modules.
 | <a name="output_app_name"></a> [app\_name](#output\_app\_name) | n/a |
 | <a name="output_provides"></a> [provides](#output\_provides) | All Juju integration endpoints where the charm is the provider |
 | <a name="output_requires"></a> [requires](#output\_requires) | All Juju integration endpoints where the charm is the requirer |
+| <a name="output_units"></a> [units](#output\_units) | Number of units deployed for the application |
 <!-- END_TF_DOCS -->
 
 ## Usage
 
 > [!NOTE]
-> This module is intended to be used only in conjunction with its counterpart, [Loki coordinator module](https://github.com/canonical/loki-coordinator-k8s-operator) and, when deployed in isolation, is not functional. 
+> This module is intended to be used only in conjunction with its counterpart, the [Loki coordinator module](https://github.com/canonical/loki-coordinator-k8s-operator) and, when deployed in isolation, is not functional.
 > For the Loki HA solution module deployment, check [Loki HA module](https://github.com/canonical/observability)
